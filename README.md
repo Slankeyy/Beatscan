@@ -1,6 +1,8 @@
 # Beatscan
 
-Upload an audio file (MP3, WAV, FLAC, OGG) and get its **BPM**, **musical key**, and **length**, then **extract the notes as a MIDI file** with an AI model.
+Upload an audio file (MP3, WAV, FLAC, OGG) and get its **BPM**, **musical key**, **length** and **chord progression** (as scale degrees, e.g. `1 – 6 – 4 – 5`). Then extract the **bassline** or **all notes** as MIDI files with an AI model. Every analysis and MIDI is kept in a **history** on your computer.
+
+> New to the code? Read **[docs/CODE_GUIDE.md](docs/CODE_GUIDE.md)**, a walk through every file from start to finish.
 
 Built with Python, [Flask](https://flask.palletsprojects.com/) (web server), [librosa](https://librosa.org/) (audio analysis) and Spotify's [basic-pitch](https://github.com/spotify/basic-pitch) (AI note detection).
 
@@ -11,8 +13,12 @@ Built with Python, [Flask](https://flask.palletsprojects.com/) (web server), [li
 ```
 beatscan/
 ├── app.py              ← the web server (Flask): serves the page, receives uploads
-├── analyzer.py         ← the "brain": takes an audio file, returns BPM + key
-├── midi_extractor.py   ← runs the AI model: audio in, .mid file out
+├── analyzer.py         ← the "brain": takes an audio file, returns BPM, key, chords
+├── chords.py           ← finds chords, the repeating loop, and scale degrees
+├── midi_extractor.py   ← runs the AI model: audio in, .mid file out (bass or full)
+├── history.py          ← the database (SQLite) that remembers songs and MIDIs
+├── docs/CODE_GUIDE.md  ← explanation of every file
+├── data/               ← your history: beatscan.db + midi/ (auto-created, not on GitHub)
 ├── templates/
 │   └── index.html      ← the web page's structure (what's on the page)
 ├── static/
@@ -43,13 +49,25 @@ script.js shows the numbers on the page
 
 ### How the analysis works
 
-- **BPM:** librosa finds the moments where sound suddenly gets louder ("onsets", e.g. kicks and snares) and works out the regular pulse. We then fit a line through all the beat times to get a precise number.
-- **Key:** librosa builds a *chromagram*, which measures how strongly each of the 12 notes (C, C#, D…) sounds. We average it over the whole song and compare it with the known "fingerprint" of every major and minor key (Krumhansl-Schmuckler profiles). The closest match wins.
+- **BPM:** librosa finds the moments where sound suddenly gets louder ("onsets": kicks, snares, note attacks) and makes a rough guess. Then we test every tempo in steps of 0.005 BPM near that guess and measure how well *all* the hits in the whole song line up with each grid. The best fit wins. Unlike measuring the gaps between individual beats, this isn't thrown off by intros or breakdowns. On test tracks with breakdowns it's accurate to about ±0.003 BPM, where the old method was off by about 1 BPM. Half-time and double-time are shown too, because 87 vs 174 is a musical choice, not a measurement.
+- **Chords:** we cut the song into beats and compare the notes in each beat with the "fingerprints" of all 24 major/minor chords. The Viterbi algorithm smooths the guesses so chords don't flicker, then we look for the loop that repeats (each chord equals the chord *n* positions earlier). The bass range is ignored for chord *type*, because bass overtones make minor chords look major. Only basic triads for now (no 7ths/sus).
+- **Key:** first, which keys "allow" the most of the song's chords (Fm–Bbm–Db–Eb fits F minor and Ab major). Second, which of those has its home chord used most and starts the loop. Third, the note-usage "fingerprint" (Krumhansl-Schmuckler) settles ties, and is used alone when there are no chords.
 - **MIDI:** this part uses real machine learning. basic-pitch is a small **neural network** that Spotify *trained* on lots of recorded music paired with the correct notes. For every ~11 ms of audio it outputs a probability for each of 88 piano pitches: "how likely is this note sounding right now?" We keep notes above a confidence threshold (`onset_threshold`, `frame_threshold` in `midi_extractor.py`) and write them to a MIDI file at the detected BPM, so it lines up with the grid in a DAW. It can hear chords, not just single melodies.
   - The trained model is the file `nmp.onnx`. **ONNX** is a standard format for trained models, and **onnxruntime** is the engine that runs it.
   - basic-pitch normally wants an old TensorFlow version that doesn't exist for Python 3.13. `[tool.uv] override-dependencies` in `pyproject.toml` tells uv to skip it, because we use onnxruntime instead.
 
-**What happens when you click "Extract MIDI":** the browser still has your file, so `script.js` sends it again to `/midi` along with the BPM → `app.py` → `midi_extractor.py` runs the model → the `.mid` file comes back and the browser downloads it.
+- **Bassline:** drums are removed first (kicks would sound like bass notes), then the model listens only between 30 and 250 Hz. In every 10 ms slice we keep the note it's most confident about, giving one note at a time like a real bass. The verdict:
+  - **clear:** saved.
+  - **complex:** saved with a warning. Different low notes competed more than 60% of the time.
+  - **none:** too little bass, or only faint notes. Nothing saved.
+
+  These thresholds were tuned on test tracks; adjust them in `midi_extractor.py` if real songs disagree.
+
+**What happens when you click a MIDI button:** the browser still has your file, so `script.js` sends it again to `/extract/bass` or `/extract/full` with the song's history id and BPM → `app.py` → `midi_extractor.py` runs the model → the `.mid` is saved in `data/midi/` and recorded in the database → the browser downloads it from `/midi/<id>/<kind>`.
+
+### History
+
+`history.py` keeps a small **SQLite** database at `data/beatscan.db`: one row per song (BPM, key, progression) and one per extracted MIDI. Analyzing the same file again updates its row. The page shows your most common progressions and lets you re-download or delete past MIDIs. Your audio files are never stored. `data/` is in `.gitignore`, so your history stays on your computer.
 
 ---
 
@@ -69,7 +87,8 @@ While it's running, saving a `.py` file restarts the server automatically. After
 **Test without the website:**
 ```
 uv run analyzer.py "C:\path\to\song.mp3"
-uv run midi_extractor.py "C:\path\to\song.mp3" "C:\path\to\song.mid"
+uv run midi_extractor.py bass "C:\path\to\song.mp3" "C:\path\to\bass.mid"
+uv run midi_extractor.py full "C:\path\to\song.mp3" "C:\path\to\full.mid"
 ```
 
 **After pulling changes that add new libraries**, `uv run` installs them automatically. If something seems missing, run `uv sync`.
@@ -115,5 +134,9 @@ git push
 
 - [x] BPM + key detection
 - [x] MIDI extraction (basic-pitch neural network)
+- [x] Precise BPM (whole-song grid fit)
+- [x] Chord progression as scale degrees
+- [x] Separate bassline extraction with clear / complex / none verdict
+- [x] History of songs, progressions and MIDIs (SQLite)
 - [ ] MP4 → MP3 conversion
 - [ ] Instant analysis on drop / multiple files

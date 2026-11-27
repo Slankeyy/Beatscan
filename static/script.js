@@ -1,27 +1,27 @@
-// script.js — runs in the browser. It sends the chosen file to the server
-// and shows the answer on the page. No page reload needed.
+// script.js — runs in the browser. It sends files to the server, shows the
+// answers, and draws the history list. No page reloads needed.
 
-const dropzone = document.getElementById("dropzone");
-const fileInput = document.getElementById("file-input");
-const statusEl = document.getElementById("status");
-const results = document.getElementById("results");
-const midiSection = document.getElementById("midi-section");
-const midiButton = document.getElementById("midi-button");
-const midiStatus = document.getElementById("midi-status");
+// A tiny shortcut: $("bpm") instead of document.getElementById("bpm").
+const $ = (id) => document.getElementById(id);
 
-// Remember the last analyzed file and its BPM, so the MIDI button
-// can send the same file again without asking you to pick it twice.
+const dropzone = $("dropzone");
+const fileInput = $("file-input");
+const midiButtons = [$("bass-button"), $("full-button")];
+
+// The song currently on screen. The MIDI buttons re-send this same file,
+// with its history id so the server knows which song the MIDI belongs to.
 let currentFile = null;
-let currentBpm = 120;
+let currentSong = null; // { id, bpm }
 
-// When a file is picked with the file dialog:
+// ------------------------------------------------------------ Upload ---
+
 fileInput.addEventListener("change", () => {
   if (fileInput.files.length) uploadAndAnalyze(fileInput.files[0]);
+  fileInput.value = ""; // allows picking the same file again
 });
 
-// Drag & drop support:
 dropzone.addEventListener("dragover", (e) => {
-  e.preventDefault();                 // allow dropping
+  e.preventDefault(); // allow dropping
   dropzone.classList.add("dragging");
 });
 dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragging"));
@@ -32,9 +32,8 @@ dropzone.addEventListener("drop", (e) => {
 });
 
 async function uploadAndAnalyze(file) {
-  results.hidden = true;
-  midiSection.hidden = true;
-  setStatus(`Analyzing "${file.name}"… (can take a few seconds)`);
+  $("results").hidden = true;
+  setText("status", `Analyzing "${file.name}"… (about 10–30 seconds for a full song)`);
 
   // FormData packs the file the same way an HTML <form> would.
   const formData = new FormData();
@@ -43,68 +42,180 @@ async function uploadAndAnalyze(file) {
   try {
     const response = await fetch("/analyze", { method: "POST", body: formData });
     const data = await response.json();
-
     if (!response.ok) {
-      setStatus(data.error || "Something went wrong.", true);
+      setText("status", data.error || "Something went wrong.", "error");
       return;
     }
-
-    document.getElementById("bpm").textContent = data.bpm;
-    document.getElementById("key").textContent = data.key;
-    document.getElementById("duration").textContent = formatTime(data.duration_seconds);
-    results.hidden = false;
-    setStatus(`Done: ${data.filename}`);
-
     currentFile = file;
-    currentBpm = data.bpm;
-    midiStatus.textContent = "";
-    midiSection.hidden = false;
+    currentSong = { id: data.song_id, bpm: data.bpm };
+    showResults(data);
+    setText("status", `Done: ${data.filename}`);
+    loadHistory();
   } catch (err) {
-    setStatus("Could not reach the server. Is it running?", true);
+    setText("status", "Could not reach the server. Is it running?", "error");
   }
 }
 
-midiButton.addEventListener("click", async () => {
-  if (!currentFile) return;
+function showResults(data) {
+  $("bpm").textContent = data.bpm;
+  $("bpm-alt").textContent = `half ${data.bpm_half} · double ${data.bpm_double}`;
+  $("key").textContent = data.key;
+  $("duration").textContent = formatTime(data.duration_seconds);
 
-  midiButton.disabled = true;
-  midiStatus.classList.remove("error");
-  midiStatus.textContent = "Listening for notes… (the AI model can take a while on long tracks)";
+  const p = data.progression;
+  if (p) {
+    $("progression-label").textContent = p.is_loop
+      ? "Chord progression (loop)"
+      : "First chords (no repeating loop found)";
+    $("degrees").textContent = formatDegrees(p.degrees);
+    $("chord-names").textContent = p.chords.join(" · ");
+  } else {
+    $("progression-label").textContent = "Chord progression";
+    $("degrees").textContent = "—";
+    $("chord-names").textContent = "No clear chords found";
+  }
+
+  setText("midi-status", "");
+  $("results").hidden = false;
+}
+
+// -------------------------------------------------------------- MIDI ---
+
+midiButtons.forEach((button) =>
+  button.addEventListener("click", () => extractMidi(button.dataset.kind))
+);
+
+async function extractMidi(kind) {
+  if (!currentFile || !currentSong) return;
+
+  midiButtons.forEach((b) => (b.disabled = true));
+  setText(
+    "midi-status",
+    kind === "bass"
+      ? "Removing drums and listening for the bassline…"
+      : "Listening for all notes… (the AI model can take a while on long tracks)"
+  );
 
   const formData = new FormData();
   formData.append("audio", currentFile);
-  formData.append("bpm", currentBpm);
+  formData.append("song_id", currentSong.id);
+  formData.append("bpm", currentSong.bpm);
 
   try {
-    const response = await fetch("/midi", { method: "POST", body: formData });
-    if (!response.ok) {
-      const data = await response.json();
-      throw new Error(data.error || "Something went wrong.");
-    }
+    const response = await fetch(`/extract/${kind}`, { method: "POST", body: formData });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Something went wrong.");
 
-    // The answer is a file, not JSON. Turn it into a temporary link and
-    // "click" it, which makes the browser download it.
-    const blob = await response.blob();
-    const midiName = currentFile.name.replace(/\.[^.]+$/, "") + ".mid";
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = midiName;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000); // clean up after download starts
-
-    const notes = response.headers.get("X-Note-Count");
-    midiStatus.textContent = `Downloaded ${midiName} (${notes} notes, ${currentBpm} BPM)`;
+    // status is "clear", "complex", "none" (bass) or "ok" (full) -> color
+    setText("midi-status", data.message, `status-${data.status}`);
+    if (data.download_url) download(data.download_url);
+    loadHistory();
   } catch (err) {
-    midiStatus.classList.add("error");
-    midiStatus.textContent = err.message;
+    setText("midi-status", err.message, "error");
   } finally {
-    midiButton.disabled = false;
+    midiButtons.forEach((b) => (b.disabled = false));
   }
-});
+}
 
-function setStatus(text, isError = false) {
-  statusEl.textContent = text;
-  statusEl.classList.toggle("error", isError);
+// Make the browser download a file by "clicking" an invisible link.
+function download(url) {
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "";
+  link.click();
+}
+
+// ----------------------------------------------------------- History ---
+
+async function loadHistory() {
+  try {
+    const response = await fetch("/history");
+    const data = await response.json();
+    renderTopProgressions(data.top_progressions);
+    renderHistory(data.songs);
+  } catch (err) {
+    $("history-list").replaceChildren(el("li", "empty", "Could not load history."));
+  }
+}
+
+function renderTopProgressions(top) {
+  const box = $("top-progressions");
+  box.replaceChildren();
+  if (!top.length) return;
+  box.append(el("span", "hint", "Your most common:"));
+  for (const p of top) {
+    const chip = el("span", "chip");
+    chip.append(el("strong", null, formatDegrees(p.degrees)), ` ×${p.count}`);
+    box.append(chip);
+  }
+}
+
+function renderHistory(songs) {
+  const list = $("history-list");
+  list.replaceChildren();
+  if (!songs.length) {
+    list.append(el("li", "empty", "Nothing yet — analyze a track and it shows up here."));
+    return;
+  }
+
+  for (const song of songs) {
+    const item = el("li", "history-item");
+
+    const top = el("div", "history-top");
+    top.append(
+      el("span", "history-name", song.filename),
+      el("span", "history-date", new Date(song.analyzed_at).toLocaleString())
+    );
+
+    let meta = `${song.bpm} BPM · ${song.key} · ${formatTime(song.duration_seconds)}`;
+    if (song.degrees) meta += ` · ${formatDegrees(song.degrees)} (${song.chords.join(" ")})`;
+
+    const actions = el("div", "history-actions");
+    for (const kind of ["bass", "full"]) {
+      const midi = song.midis[kind];
+      if (!midi) continue;
+      const link = el("a", null, `${kind === "bass" ? "Bassline" : "Full"} MIDI (${midi.note_count} notes)`);
+      link.href = `/midi/${song.id}/${kind}`;
+      if (midi.status === "complex") link.title = "Bassline was complex — check it in your DAW";
+      actions.append(link);
+    }
+    const del = el("button", "link-button", "Delete");
+    del.type = "button";
+    del.addEventListener("click", () => deleteSong(song));
+    actions.append(del);
+
+    item.append(top, el("div", "history-meta", meta), actions);
+    list.append(item);
+  }
+}
+
+async function deleteSong(song) {
+  if (!confirm(`Remove "${song.filename}" and its MIDI files from history?`)) return;
+  await fetch(`/history/${song.id}`, { method: "DELETE" });
+  if (currentSong && currentSong.id === song.id) currentSong = null;
+  loadHistory();
+}
+
+// ----------------------------------------------------------- Helpers ---
+
+// Create an element with a class and text. Using textContent (never
+// innerHTML) for text means a filename like "<script>" is shown as plain
+// text instead of being run as code.
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setText(id, text, className = "") {
+  $(id).textContent = text;
+  $(id).className = className;
+}
+
+// "1-6-4-5" -> "1 – 6 – 4 – 5"
+function formatDegrees(degrees) {
+  return degrees.split("-").join(" – ");
 }
 
 // 245.3 seconds -> "4:05"
@@ -113,3 +224,5 @@ function formatTime(seconds) {
   const s = Math.floor(seconds % 60).toString().padStart(2, "0");
   return `${m}:${s}`;
 }
+
+loadHistory(); // show history as soon as the page opens

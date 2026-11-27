@@ -1,7 +1,7 @@
-﻿[project]
+[project]
 name = "beatscan"
 version = "0.1.0"
-description = "Upload an audio file and get its BPM and musical key."
+description = "Upload an audio file: get BPM, key, chord progression, and bass/full MIDI."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -9,6 +9,8 @@ dependencies = [
     "flask>=3.1.3",
     "librosa>=1.0.1",
     "onnxruntime>=1.32.0",
+    "pretty-midi>=0.2.11.post0",
+    "soundfile>=0.14.0",
 ]
 
 [tool.uv]

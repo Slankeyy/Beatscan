@@ -1,3 +1,4 @@
+/* Colors in one place ("design tokens"). Change them here, everything follows. */
 :root {
   --bg: #0f1115;
   --panel: #1a1d24;
@@ -5,6 +6,9 @@
   --text: #e8eaed;
   --muted: #8b93a1;
   --accent: #7c5cff;
+  --good: #4ade80;
+  --warn: #fbbf24;
+  --bad: #ff6b6b;
 }
 
 * { box-sizing: border-box; }
@@ -21,12 +25,15 @@ body {
 
 main {
   width: 100%;
-  max-width: 560px;
+  max-width: 640px;
   padding: 64px 16px;
 }
 
 h1 { margin: 0; font-size: 2.4rem; letter-spacing: -0.02em; }
+h2 { margin: 48px 0 12px; font-size: 1.2rem; }
 .subtitle { color: var(--muted); margin: 8px 0 32px; }
+
+/* ---------- Upload ---------- */
 
 #dropzone {
   display: block;
@@ -36,20 +43,23 @@ h1 { margin: 0; font-size: 2.4rem; letter-spacing: -0.02em; }
   background: var(--panel);
   text-align: center;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
+  transition: border-color 0.15s;
 }
 #dropzone:hover, #dropzone.dragging { border-color: var(--accent); }
 #dropzone small { color: var(--muted); }
 
-#status { min-height: 1.5em; color: var(--muted); }
-#status.error { color: #ff6b6b; }
+#status, #midi-status { min-height: 1.5em; color: var(--muted); }
+.error { color: var(--bad) !important; }
 
-#results {
+/* ---------- Results ---------- */
+
+#results[hidden] { display: none; }
+
+.metrics {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 12px;
 }
-#results[hidden] { display: none; }
 
 .card {
   background: var(--panel);
@@ -59,15 +69,23 @@ h1 { margin: 0; font-size: 2.4rem; letter-spacing: -0.02em; }
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
+.card.wide { margin-top: 12px; }
 .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .value { font-size: 1.5rem; font-weight: 600; }
+.value.big { font-size: 2rem; letter-spacing: 0.02em; }
+.hint { color: var(--muted); font-size: 0.85rem; }
 
-#midi-section { margin-top: 20px; }
-#midi-section[hidden] { display: none; }
+/* ---------- MIDI ---------- */
 
-#midi-button {
-  width: 100%;
+.midi-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 20px;
+}
+button {
   padding: 14px;
   border: none;
   border-radius: 12px;
@@ -77,12 +95,54 @@ h1 { margin: 0; font-size: 2.4rem; letter-spacing: -0.02em; }
   font-weight: 600;
   cursor: pointer;
 }
-#midi-button:hover { filter: brightness(1.1); }
-#midi-button:disabled { opacity: 0.6; cursor: wait; }
+button:hover { filter: brightness(1.1); }
+button:disabled { opacity: 0.6; cursor: wait; }
 
-#midi-status { color: var(--muted); min-height: 1.5em; }
-#midi-status.error { color: #ff6b6b; }
+/* Message colors for the bassline verdict. */
+.status-clear, .status-ok { color: var(--good) !important; }
+.status-complex { color: var(--warn) !important; }
+.status-none { color: var(--bad) !important; }
+
+/* ---------- History ---------- */
+
+#top-progressions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.chip {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.chip strong { color: var(--text); }
+
+#history-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.history-item {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.history-top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.history-name { font-weight: 600; overflow-wrap: anywhere; }
+.history-date { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+.history-meta { color: var(--muted); font-size: 0.9rem; }
+.history-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; font-size: 0.9rem; }
+.history-actions a { color: var(--accent); }
+.link-button {
+  background: none;
+  padding: 0;
+  color: var(--muted);
+  font-weight: normal;
+  margin-left: auto;
+}
+.link-button:hover { color: var(--bad); filter: none; }
+.empty { color: var(--muted); }
+
+/* ---------- Phones ---------- */
 
 @media (max-width: 480px) {
-  #results { grid-template-columns: 1fr; }
+  .metrics, .midi-buttons { grid-template-columns: 1fr; }
 }

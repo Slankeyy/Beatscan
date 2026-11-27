@@ -10,6 +10,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+# Your personal history: database + extracted MIDI files
+data/
+
 # Audio files you test with (don't publish your music by accident)
 *.mp3
 *.wav

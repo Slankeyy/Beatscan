@@ -9,27 +9,46 @@
 <body>
   <main>
     <h1>Beatscan</h1>
-    <p class="subtitle">Drop a track, get its BPM and key.</p>
+    <p class="subtitle">Drop a track, get its BPM, key, chords and MIDI.</p>
 
     <!-- The upload area. Clicking it opens the file picker. -->
     <label id="dropzone" for="file-input">
       <input id="file-input" type="file" accept=".mp3,.wav,.flac,.ogg" hidden>
-      <span id="dropzone-text">Click or drag an audio file here<br><small>MP3 · WAV · FLAC · OGG</small></span>
+      <span>Click or drag an audio file here<br><small>MP3 · WAV · FLAC · OGG</small></span>
     </label>
 
     <p id="status"></p>
 
     <!-- Results stay hidden until analysis finishes. -->
     <section id="results" hidden>
-      <div class="card"><span class="label">BPM</span><span id="bpm" class="value"></span></div>
-      <div class="card"><span class="label">Key</span><span id="key" class="value"></span></div>
-      <div class="card"><span class="label">Length</span><span id="duration" class="value"></span></div>
+      <div class="metrics">
+        <div class="card">
+          <span class="label">BPM</span>
+          <span id="bpm" class="value"></span>
+          <span id="bpm-alt" class="hint"></span>
+        </div>
+        <div class="card"><span class="label">Key</span><span id="key" class="value"></span></div>
+        <div class="card"><span class="label">Length</span><span id="duration" class="value"></span></div>
+      </div>
+
+      <div class="card wide">
+        <span id="progression-label" class="label">Chord progression</span>
+        <span id="degrees" class="value big"></span>
+        <span id="chord-names" class="hint"></span>
+      </div>
+
+      <!-- MIDI extraction is slower, so it runs only when you ask. -->
+      <div class="midi-buttons">
+        <button id="bass-button" type="button" data-kind="bass">Extract bassline (.mid)</button>
+        <button id="full-button" type="button" data-kind="full">Extract full MIDI (.mid)</button>
+      </div>
+      <p id="midi-status"></p>
     </section>
 
-    <!-- Appears after analysis. Extracting MIDI is slower, so it's on demand. -->
-    <section id="midi-section" hidden>
-      <button id="midi-button" type="button">Extract MIDI</button>
-      <p id="midi-status"></p>
+    <section id="history">
+      <h2>History</h2>
+      <div id="top-progressions"></div>
+      <ul id="history-list"></ul>
     </section>
   </main>
 

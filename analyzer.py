@@ -2,15 +2,20 @@
 analyzer.py — the "brain" of Beatscan.
 
 This file knows NOTHING about websites. It only takes a path to an audio
-file and returns facts about it (BPM, key, duration). Keeping it separate
-means later we can reuse it anywhere (a website, a desktop app, a script).
+file and returns facts about it (BPM, key, chords, duration). Keeping it
+separate means we can reuse it anywhere (a website, a desktop app, a script).
 """
 
 import librosa
 import numpy as np
 
-# The 12 note names, in order, starting from C.
-NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+from chords import (
+    describe_progression,
+    detect_chords,
+    diatonic_fit,
+    key_name,
+    tonic_evidence,
+)
 
 # Krumhansl-Schmuckler key profiles.
 # Musicologists measured how "important" each of the 12 notes feels in a
@@ -24,46 +29,118 @@ MINOR_PROFILE = np.array(
 )
 
 
+# ---------------------------------------------------------------- BPM ----
+
+
+def _grid_fit(onset, times, bpms):
+    """
+    For each candidate BPM, measure how well ALL the hits in the song line
+    up with a grid at that tempo. Higher score = better fit.
+
+    How: we treat the beat grid as a wave (a spinning arrow that goes round
+    once per beat). At every moment the music hits, we add up where the
+    arrow is pointing. If the hits follow the grid, they all point the same
+    way and add up to a long arrow. If not, they cancel out.
+    We also check 2x and 4x (8th and 16th notes), which sharpens the result.
+    """
+    scores = np.zeros(len(bpms))
+    for start in range(0, len(bpms), 32):  # 32 candidates at a time to save memory
+        beats_per_sec = bpms[start : start + 32, None] / 60.0
+        total = 0
+        for k in (1, 2, 4):
+            arrows = np.exp(-2j * np.pi * k * beats_per_sec * times[None, :])
+            total = total + np.abs(arrows @ onset)
+        scores[start : start + 32] = total
+    return scores
+
+
 def detect_bpm(y, sr):
-    """Estimate tempo (beats per minute) from the audio signal."""
-    # librosa looks at audio in small steps ("frames"). The default step is
-    # 512 samples (~23 ms), which is too coarse: 120 BPM would come out as
-    # 117.5. A step of 128 samples (~6 ms) is 4x more precise.
+    """Estimate tempo (beats per minute) precisely."""
+    # 1. Onset strength: for each tiny step (~6 ms), how much did the sound
+    #    suddenly get louder? Peaks = drum hits, note attacks.
     hop = 128
-    tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr, hop_length=hop)
-    rough_bpm = float(np.atleast_1d(tempo)[0])  # e.g. [120.2] -> 120.2
+    onset = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop, aggregate=np.median)
+    times = np.arange(len(onset)) * hop / sr
+    centered = onset - onset.mean()
 
-    beat_times = librosa.frames_to_time(beat_frames, sr=sr, hop_length=hop)
-    if len(beat_times) < 4:
-        return rough_bpm  # too few beats to measure; use the rough guess
+    # 2. A rough first guess from librosa (accurate to about ±1-2 BPM).
+    rough = float(librosa.feature.tempo(onset_envelope=onset, sr=sr, hop_length=hop)[0])
 
-    # Fit a straight line through "beat number -> time". Its slope is the
-    # average seconds per beat, measured over the whole track.
-    seconds_per_beat = np.polyfit(np.arange(len(beat_times)), beat_times, 1)[0]
-    return float(60.0 / seconds_per_beat)
+    # 3. Coarse search: try every 0.1 BPM within ±3% of the rough guess.
+    coarse = np.arange(rough * 0.97, rough * 1.03, 0.1)
+    best = coarse[np.argmax(_grid_fit(centered, times, coarse))]
+
+    # 4. Fine search: every 0.005 BPM around the coarse winner.
+    step = 0.005
+    fine = np.arange(best - 0.15, best + 0.15, step)
+    scores = _grid_fit(centered, times, fine)
+    i = int(np.argmax(scores))
+
+    # 5. Parabolic interpolation: fit a curve through the best point and its
+    #    two neighbours, and take the top of the curve (finer than the step).
+    if 0 < i < len(scores) - 1:
+        a, b, c = scores[i - 1 : i + 2]
+        shift = 0.5 * (a - c) / (a - 2 * b + c)
+    else:
+        shift = 0.0
+    return float(fine[i] + shift * step)
 
 
-def detect_key(y, sr):
-    """Estimate the musical key, e.g. 'A minor'. Returns (key, confidence)."""
-    # 1. Chromagram: for every moment in time, how strong is each of the
-    #    12 notes (C, C#, D ...)? Octaves are folded together.
-    chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
+def format_bpm(bpm):
+    """128.02 -> 128 ; 97.25 -> 97.3. Most produced music uses whole BPMs."""
+    return float(round(bpm)) if abs(bpm - round(bpm)) < 0.05 else round(bpm, 1)
 
-    # 2. Average over the whole song -> 12 numbers: "how much each note is used".
+
+# ---------------------------------------------------------------- Key ----
+
+
+def key_scores(chroma):
+    """
+    How well does the song's note usage match each of the 24 keys?
+    Returns a list of (score, root_index 0-11, "major"/"minor"), best first.
+    """
+    # Average over the whole song -> 12 numbers: "how much each note is used".
     note_strength = chroma.mean(axis=1)
 
-    # 3. Try all 24 keys (12 roots x major/minor). For each, rotate the
-    #    profile so its tonic lands on that root, and measure how well it
-    #    matches the song (correlation: 1.0 = perfect match).
-    best_key, best_score = None, -1.0
+    # Try all 24 keys (12 roots x major/minor). For each, rotate the profile
+    # so its tonic lands on that root, and measure how well it matches the
+    # song (correlation: 1.0 = perfect match).
+    scores = []
     for root in range(12):
         for mode, profile in (("major", MAJOR_PROFILE), ("minor", MINOR_PROFILE)):
-            rotated = np.roll(profile, root)
-            score = np.corrcoef(note_strength, rotated)[0, 1]
-            if score > best_score:
-                best_key, best_score = f"{NOTE_NAMES[root]} {mode}", score
+            score = np.corrcoef(note_strength, np.roll(profile, root))[0, 1]
+            scores.append((float(score), root, mode))
+    return sorted(scores, reverse=True)
 
-    return best_key, float(best_score)
+
+def choose_key(scores, segments, loop):
+    """
+    Pick the key, thinking like a musician:
+      1. Which keys "allow" the most of the song's chords?
+         (Fm-Bbm-Db-Eb all belong to F minor and Ab major.)
+      2. Of those, which one's home chord does the song use most and start
+         its loop on? (Fm -> F minor.)
+      3. Still tied? Use the note-usage score.
+    Without chords (e.g. only drums), use the note-usage score alone.
+    Returns (root, mode, note_usage_score).
+    """
+    if not segments:
+        score, root, mode = scores[0]
+        return root, mode, score
+
+    def rank(s):
+        score, root, mode = s
+        return (
+            round(diatonic_fit(segments, root, mode), 2),
+            round(tonic_evidence(segments, loop, root, mode), 2),
+            score,
+        )
+
+    score, root, mode = max(scores, key=rank)
+    return root, mode, score
+
+
+# ----------------------------------------------------------- Analyze ----
 
 
 def analyze(path):
@@ -71,12 +148,40 @@ def analyze(path):
     # sr=22050 is plenty for analysis; mono=True mixes stereo to one channel.
     y, sr = librosa.load(path, sr=22050, mono=True)
 
-    key, confidence = detect_key(y, sr)
+    bpm = detect_bpm(y, sr)
+
+    # Split the sound into "harmonic" (notes, chords) and "percussive"
+    # (drums) parts. Key and chords are clearer without the drums.
+    y_harmonic = librosa.effects.harmonic(y)
+
+    # Chromagram: for every moment in time, how strong is each of the
+    # 12 notes (C, C#, D ...)? Octaves are folded together.
+    hop = 512
+    chroma_full = librosa.feature.chroma_cqt(y=y_harmonic, sr=sr, hop_length=hop)
+    # A second one that ignores everything below C3. Bass notes contain
+    # faint overtones (a low F also "contains" an A) which make minor
+    # chords look major. Chords are judged from the mid/high range.
+    chroma_high = librosa.feature.chroma_cqt(
+        y=y_harmonic, sr=sr, hop_length=hop, fmin=librosa.note_to_hz("C3"), n_octaves=5
+    )
+
+    # Beat positions (with the tempo we already know) to cut the song into
+    # beat-sized pieces for chord detection.
+    _tempo, beat_frames = librosa.beat.beat_track(y=y, sr=sr, hop_length=hop, bpm=bpm)
+    segments, loop = detect_chords(chroma_high, beat_frames)
+
+    # Key: which chords are used + note usage (here the bass helps).
+    key_root, key_mode, key_confidence = choose_key(key_scores(chroma_full), segments, loop)
+    progression = describe_progression(segments, loop, key_root, key_mode)
+
     return {
-        "bpm": round(detect_bpm(y, sr), 1),
-        "key": key,
-        "key_confidence": round(confidence, 2),
+        "bpm": format_bpm(bpm),
+        "bpm_half": format_bpm(bpm / 2),
+        "bpm_double": format_bpm(bpm * 2),
+        "key": key_name(key_root, key_mode),
+        "key_confidence": round(key_confidence, 2),
         "duration_seconds": round(librosa.get_duration(y=y, sr=sr), 1),
+        "progression": progression,
     }
 
 
@@ -85,5 +190,6 @@ def analyze(path):
 # Handy for testing the brain without the website.
 if __name__ == "__main__":
     import sys
+    from pprint import pprint
 
-    print(analyze(sys.argv[1]))
+    pprint(analyze(sys.argv[1]))

@@ -63,6 +63,26 @@ h1 { margin: 0; font-size: 2.4rem; letter-spacing: -0.02em; }
 .label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .value { font-size: 1.5rem; font-weight: 600; }
 
+#midi-section { margin-top: 20px; }
+#midi-section[hidden] { display: none; }
+
+#midi-button {
+  width: 100%;
+  padding: 14px;
+  border: none;
+  border-radius: 12px;
+  background: var(--accent);
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#midi-button:hover { filter: brightness(1.1); }
+#midi-button:disabled { opacity: 0.6; cursor: wait; }
+
+#midi-status { color: var(--muted); min-height: 1.5em; }
+#midi-status.error { color: #ff6b6b; }
+
 @media (max-width: 480px) {
   #results { grid-template-columns: 1fr; }
 }

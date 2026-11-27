@@ -25,6 +25,12 @@
       <div class="card"><span class="label">Key</span><span id="key" class="value"></span></div>
       <div class="card"><span class="label">Length</span><span id="duration" class="value"></span></div>
     </section>
+
+    <!-- Appears after analysis. Extracting MIDI is slower, so it's on demand. -->
+    <section id="midi-section" hidden>
+      <button id="midi-button" type="button">Extract MIDI</button>
+      <p id="midi-status"></p>
+    </section>
   </main>
 
   <script src="{{ url_for('static', filename='script.js') }}"></script>

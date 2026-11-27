@@ -21,8 +21,9 @@ Beatscan has two halves that talk to each other:
  style.css    how it looks                     ├─ analyzer.py   BPM + key
  script.js    what happens when you click      │   └─ chords.py chords + loop + degrees
                                                ├─ midi_extractor.py   AI model → MIDI
+                                               ├─ converter.py  video → MP3 (ffmpeg)
         ── sends file ──►                      └─ history.py    database of past songs
-        ◄── sends JSON / .mid back ──
+        ◄── sends JSON / .mid / .mp3 back ──
 ```
 
 - The **front end** runs inside the browser. It can't analyze audio; it can only show things and send files.
@@ -50,6 +51,7 @@ dependencies = [
     "onnxruntime>=1.32.0",# the engine that runs the AI model
     "pretty-midi>=...",   # reading/writing MIDI files
     "soundfile>=0.14.0",  # reading/writing audio files
+    "imageio-ffmpeg>=...",# a ready-made copy of ffmpeg (video -> MP3)
 ]
 ```
 
@@ -167,10 +169,26 @@ def extract(kind):
     ...
     song_id = int(request.form["song_id"])
     ...
-    result = EXTRACTORS[kind](temp_path, midi_path, bpm=bpm)
+    result = EXTRACTORS[kind](
+        temp_path, midi_path, bpm=bpm, bpm_precise=bpm_precise, beat_offset=beat_offset
+    )
 ```
 
-`<kind>` in the address is a **variable part**: `/extract/bass` calls `extract(kind="bass")`. `request.form` holds the text fields the browser sent alongside the file. `EXTRACTORS[kind](...)` picks the function by name and calls it, which is why one route serves both buttons. If the bass verdict isn't `"none"`, the MIDI gets recorded in history and the response includes a `download_url`.
+`<kind>` in the address is a **variable part**: `/extract/bass` calls `extract(kind="bass")`. `request.form` holds the text fields the browser sent alongside the file: the song's history id, the BPM shown on the page, and the exact tempo and beat position (`bpm_precise`, `beat_offset`) the bass grid needs. `_optional_float` reads a number that might be missing.
+
+`EXTRACTORS[kind](...)` picks the function by name and calls it, which is why one route serves both buttons. Both functions accept the same arguments; `extract_full` collects the ones it doesn't need in `**_unused`. If the bass verdict isn't `"none"`, the MIDI gets recorded in history and the response includes a `download_url`.
+
+```python
+@app.route("/convert", methods=["POST"])
+def convert():
+    temp_path, filename = save_upload(allowed=VIDEO_EXTENSIONS)
+    ...
+    convert_to_mp3(temp_path, mp3_path)
+    ...
+    return send_file(mp3, mimetype="audio/mpeg", as_attachment=True, download_name=...)
+```
+
+The same `save_upload` helper, now told to accept video types (`allowed=` is a **keyword argument** with a default, so the other routes still get audio types). The MP3 is sent straight back; the browser decides whether to analyze it.
 
 ```python
 @app.route("/midi/<int:song_id>/<kind>")
@@ -183,7 +201,7 @@ def download_midi(song_id, kind):
 
 `<int:song_id>` only matches numbers and converts them to `int`. `with open(...) as f:` opens a file and **closes it automatically** at the end of the block. We read the whole small MIDI into memory (`BytesIO`) because sending the file directly would keep it open, and Windows refuses to delete open files. That was a real bug we hit. `as_attachment=True` makes the browser download it instead of trying to show it.
 
-The last two routes, `GET /history` and `DELETE /history/<id>`, just call functions in `history.py`.
+The history routes, `GET /history`, `POST /history/<id>/bpm` and `DELETE /history/<id>`, just call functions in `history.py`. The BPM one reads JSON (`request.get_json()`) instead of a form, because it sends a single number, not a file.
 
 ```python
 if __name__ == "__main__":
@@ -192,7 +210,7 @@ if __name__ == "__main__":
 
 This block runs only when you start the file directly (`uv run app.py`), not when another file imports it. `debug=True` restarts the server when you save a `.py` file and shows detailed errors.
 
-**Try it:** add `".m4a"` to `ALLOWED_EXTENSIONS`, restart, and upload an M4A file. You'll see what happens when librosa can't read a format. (It needs ffmpeg, which is our next roadmap item.) Then remove it again.
+**Try it:** change the `500` in `MAX_CONTENT_LENGTH` to `1`, restart, and upload a file bigger than 1 MB. You'll see the "413 Request Entity Too Large" error the limit produces. Then put it back.
 
 ---
 
@@ -217,13 +235,14 @@ MINOR_PROFILE = np.array([6.33, 2.68, 3.52, ...])
 
 A leading underscore (`_grid_fit`) is a Python convention meaning "helper, only used inside this file".
 
-`detect_bpm` works in five steps:
+`detect_bpm` returns two things, the tempo and the `beat_offset` (where the first beat falls), in six steps:
 
 1. **Onset strength.** `librosa.onset.onset_strength` gives, for each ~6 ms step, how much the sound suddenly got louder. Peaks are drum hits and note attacks.
 2. **Rough guess.** `librosa.feature.tempo` gets within about ±1–2 BPM.
 3. **Coarse search.** Try every 0.1 BPM within ±3% of the guess.
 4. **Fine search.** Try every 0.005 BPM around the coarse winner.
 5. **Parabolic interpolation.** Fit a curve through the best score and its two neighbours and take its peak. That's more precise than the step size.
+6. **Beat position.** Add the arrows up once more at the winning tempo (see below). The *length* of the total arrow was the score; its *direction* (`np.angle`, the "phase") says where inside a beat the hits land. Converted to seconds, that's `beat_offset`, so every beat is at `beat_offset + n × 60 / bpm`. The bass MIDI uses it to snap notes to the right grid. On test tracks it was within 5–27 ms.
 
 `_grid_fit` scores one candidate tempo. Imagine an arrow spinning once per beat. At every moment there's a hit, note which way the arrow points, and add all those directions up. If the hits follow this tempo's grid, they all point the same way and add up to a long arrow, which is a high score. If not, they point everywhere and cancel out.
 
@@ -231,7 +250,7 @@ In code, the arrow is `np.exp(-2j * np.pi * k * beats_per_sec * times)`. That's 
 
 Why is it better than before? The old method found individual beats and fitted a line through them. In breakdowns without drums, the beat finder loses its place, and one half-beat jump tilted the whole line by about 1 BPM. The grid fit uses every hit in the song at once, so a breakdown simply adds nothing.
 
-`format_bpm` shows `128` instead of `128.0` when the result is within 0.05 of a whole number, because most produced music uses whole BPMs.
+`format_bpm` shows `128` instead of `128.0` when the result is within 0.05 of a whole number, because most produced music uses whole BPMs. `analyze` returns both the friendly `bpm` and the exact `bpm_precise`, plus `beat_offset`, for the MIDI grid.
 
 **Key: `key_scores` and `choose_key`**
 
@@ -248,7 +267,7 @@ Why is it better than before? The old method found individual beats and fitted a
 
 ```python
 y, sr = librosa.load(path, sr=22050, mono=True)
-bpm = detect_bpm(y, sr)
+bpm, beat_offset = detect_bpm(y, sr)
 y_harmonic = librosa.effects.harmonic(y)
 chroma_full = librosa.feature.chroma_cqt(y=y_harmonic, ...)
 chroma_high = librosa.feature.chroma_cqt(y=y_harmonic, ..., fmin=librosa.note_to_hz("C3"), n_octaves=5)
@@ -338,25 +357,78 @@ It returns the MIDI plus a list of notes: `(start, end, pitch, confidence, pitch
 **`extract_bass`** is the interesting one:
 1. `_without_drums` removes drums with HPSS (`margin=2` removes more aggressively) and saves a temporary WAV. Without this, kick drums showed up as bass notes, which we saw in testing.
 2. It runs the model limited to 30–250 Hz (`BASS_MIN_HZ`, `BASS_MAX_HZ`). 250 Hz is just below middle C, so chords and melodies stay out.
-3. `_bassline` makes the result one note at a time:
-   - It builds a grid `conf[pitch, time]` (128 pitches × 10 ms slices) of how sure the model is.
-   - `argmax(axis=0)` gives the most confident pitch in each slice.
-   - Runs of the same note become MIDI notes; anything shorter than 60 ms is dropped.
-   - **Conflict** is the share of time where a note with a *different name* (not just another octave) was at least 70% as likely. A clear bassline has little conflict; a mess has lots.
-4. The verdict:
+3. `_bassline` measures **conflict**. It builds a grid `conf[pitch, time]` (128 pitches × 10 ms slices) of how sure the model is, and counts the share of time where a note with a *different name* (not just another octave) was at least 70% as likely as the strongest one. A clear bassline has little conflict; a mess has lots.
+4. `_last_note_priority` makes the line one note at a time, like a mono synth: a **new note cuts off the ringing one**.
+   - The first version picked the *most confident* note every 10 ms instead. Low notes take the model a moment to recognize, so the old note kept "winning" and every new note started about a 1/16 late. Switching to the model's note *start* times fixed an 8th-note test from 97/144 to 144/144 correct notes.
+   - Two safety rules: notes starting within 50 ms of each other keep the stronger one (the other is usually an overtone), and a new note under 80% of the ringing note's confidence is ignored as a ghost.
+5. The verdict:
    - **none:** fewer than 4 notes, under 10% coverage, or faint and sparse. Nothing is saved.
    - **complex:** conflict over 60%, or average confidence under 0.3. Saved with a warning.
    - **clear:** everything else.
 
    These numbers were tuned on test tracks (clean basslines scored 0.2–0.4 conflict, the mess scored 0.98). If real songs disagree, these lines are where to adjust.
-5. It writes a new MIDI with `pretty_midi`, using instrument 33 (electric bass). Velocity (how hard a note is played) comes from confidence, so surer notes are louder.
+6. `_clean_bassline` turns the model's notes into a clean 18-bar part. Positions are now counted in **steps** of a 1/16 note (4 per beat, 16 per bar):
+   1. `_snap_to_grid`: each start and end moves to the nearest 1/16 line, using `bpm_precise` and `beat_offset` from the analysis. Two notes on the same step keep the longer one, and a note running into the next is cut.
+   2. `_drop_high_ghosts`: removes notes more than 12 semitones above the bassline's usual pitch (the median, weighted by note length). Those are overtones, like the D#4 in a FL Studio piano roll that sat over a D3 bassline.
+   3. `_take_bars`: keeps `BASS_BARS` (18) bars, starting on the beat where the bass comes in.
+   4. `_to_roll`: converts the notes to a **piano roll**, two arrays with one slot per step: `pitch[i]` (which note, or -1 for silence) and `start[i]` (does a note begin here?). Most of the clean-up is easier on this form.
+   5. `_loop_length`: finds how often the bassline repeats (1, 2, 4 or 8 bars), the same "compare with itself shifted" idea as the chord loop.
+   6. `_vote_note_edges`: at each step, looks at the same spot in every *other* repetition (`_repetitions`). If most of them play a note that's right next to this step, this edge was one step off, so it moves.
+   7. `_vote_note_starts`: wherever the same pitch continues, should a new note start here? It asks the other repetitions. "Mostly no" means the model chopped a long note, so the pieces are joined (D3 D3 D3 → one D3). "Mostly yes" means a real repeated note, which is kept. The trick works because the model's mistakes are usually random (a split in loop 2, not in loops 1, 3 and 4), while the real part is the same every time.
+   8. `_join_fragments`: the fallback when nothing repeats, which joins 1/16 slivers glued to a same-pitch note.
+   9. `_from_roll`: turns the piano roll back into notes.
+7. `_write_bass_midi` writes the file with `pretty_midi`: 480 ticks per beat (the DAW standard), a 4/4 time signature, instrument 33 (electric bass), and velocity 100 for every note. A text marker at the very end makes the file exactly 18 bars long even if the last note ends earlier.
+8. The message says where the 18 bars came from (`_mmss` turns 75.3 into `"1:15"`) and how often the bass repeats.
+
+**Test results:**
+
+| Test bassline | Exactly right |
+|---|---|
+| Pop (held notes, repeats) | 36/36 notes |
+| Messy pop | 36/36 |
+| 8th notes | 144/144 |
+| Pumping 8ths on F1 (43 Hz) | 122/144 |
+
+The last one fails in *every* repetition at the same spots, because the model makes the same mistake on identical audio, so voting can't help. That's an honest limit of the approach.
 
 **New ideas**
 - **Boolean masks:** `conf[pitch, a:b][better] = c` only changes the positions where `better` is `True`. That's NumPy's way of saying "where this is true, do that" without a loop.
 - **Slicing:** `array[a:b]` takes positions a up to (not including) b.
 - **Thresholds and heuristics:** many real-world AI products are a model *plus* hand-tuned rules around it, exactly like this.
 
-**Try it:** in `_run_model`, change `onset_threshold=0.5` to `0.3`, extract a full MIDI, and compare the note count with what you got before.
+- **Majority vote / ensembling:** combining several imperfect guesses to get a better one is a core machine-learning idea. Here the "guesses" are the repetitions of the loop.
+- **Piano roll as arrays:** the same music in a different shape (notes ↔ step arrays) makes some problems much easier. Choosing a good representation is half of most AI work.
+
+**Try it:** change `BASS_BARS = 18` to `8` and extract a bassline: you get an 8-bar file. Then in `_run_model`, change `onset_threshold=0.5` to `0.3`, extract a full MIDI, and compare the note count with what you got before. Put both back afterwards.
+
+---
+
+## 5b. `converter.py`: video → MP3
+
+**What it is:** it pulls the audio out of a video and saves it as an MP3, using **ffmpeg**.
+
+**Walkthrough**
+
+ffmpeg is a separate *program* (not a Python library) that nearly every media app uses under the hood. The `imageio-ffmpeg` package downloads a ready-made copy, and `imageio_ffmpeg.get_ffmpeg_exe()` tells us where it is.
+
+```python
+command = [ffmpeg, "-y", "-i", input_path, "-vn", "-c:a", "libmp3lame", "-b:a", "320k", output_path]
+result = subprocess.run(command, capture_output=True, text=True)
+```
+
+**`subprocess.run`** starts another program, exactly as if you had typed the command in a terminal. Each word is a separate list item, which is safer than one long string, because spaces in filenames can't break it.
+
+- `-i`: the input file.
+- `-vn`: "no video".
+- `-c:a libmp3lame`: the MP3 encoder.
+- `-b:a 320k`: the bitrate (the highest standard MP3 quality).
+- `capture_output=True` collects what ffmpeg prints, so we can read its error messages.
+
+A program's **return code** is 0 for success and anything else for failure. On failure we look in ffmpeg's messages: `"does not contain any stream"` means the video has no sound, which becomes a clear `ConversionError("This file has no audio track.")`.
+
+`# fmt: skip` tells the code formatter to leave the list as it is, one option per line with a comment, rather than squashing it into one line.
+
+**Try it:** `uv run converter.py "some video.mp4" test.mp3`, then change `"320k"` to `"128k"` and compare the file sizes.
 
 ---
 
@@ -439,6 +511,8 @@ HTML is made of **tags**: `<p>` paragraph, `<h1>` heading, `<button>`, `<section
 - `hidden` hides an element until the script removes it (the results start hidden).
 - `<label for="file-input">` around the drop zone means clicking anywhere on it opens the hidden file picker.
 - `data-kind="bass"` is custom data on a button. The script reads it as `button.dataset.kind`.
+- `<input type="checkbox" checked>` is the "Analyze right after converting" box. `checked` means ticked by default.
+- `accept=".mp4,.mov,..."` on a file input limits what the file picker shows. It's only a convenience; the server checks the type again, because a browser can be told anything.
 - `{{ url_for('static', filename='style.css') }}` isn't HTML. It's **Jinja**, Flask's template language. Flask replaces it with the real address (`/static/style.css`) before sending the page.
 - The `<script>` tag is at the end, so the page's elements exist before the script looks for them.
 
@@ -458,9 +532,9 @@ body  { background: var(--bg); }
 `--bg` is a **CSS variable**. All colors are defined once at the top, and the rest of the file uses `var(--bg)`, so you can retheme the page by changing a few lines.
 
 The **selectors** decide which elements a rule applies to:
-- `#dropzone` matches the element with `id="dropzone"`.
-- `.card` matches every element with `class="card"`.
-- `#dropzone:hover` applies only while the mouse is over it.
+- `#results` matches the element with `id="results"`.
+- `.card` and `.dropzone` match every element with that class. Both drop zones share the `.dropzone` style; the converter's adds `.compact` for less padding.
+- `.dropzone:hover` applies only while the mouse is over it.
 - `#results[hidden]` applies only while it has the `hidden` attribute.
 
 There are two layout tools:
@@ -494,7 +568,13 @@ let currentSong = null;
 **Events.** `element.addEventListener("click", function)` means "when this happens, run that". We listen for:
 - `change`: a file was picked.
 - `dragover`, `dragleave`, `drop`: drag-and-drop. `e.preventDefault()` stops the browser's default of opening the dropped file.
-- `click`: on the MIDI and Delete buttons.
+- `click`: on the MIDI, half/double, convert and Delete buttons.
+
+**`setupDropzone(zone, input, onFile)`** wires up one drop zone, and it's used twice. It takes a **function as an argument** (`onFile`) that says what to do with the file:
+- **Top box:** `isVideo(file) ? convertVideo(file, true) : uploadAndAnalyze(file)`. A video is converted first, then analyzed.
+- **Converter box:** `convertVideo(file, $("auto-analyze").checked)`. It analyzes afterwards only if the checkbox is ticked.
+
+Passing behaviour into a function like this avoids writing the same drag-and-drop code twice.
 
 **`uploadAndAnalyze(file)`**
 
@@ -505,7 +585,7 @@ async function uploadAndAnalyze(file) {
   const response = await fetch("/analyze", { method: "POST", body: formData });
   const data = await response.json();
   if (!response.ok) { ...show error...; return; }
-  currentSong = { id: data.song_id, bpm: data.bpm };
+  currentSong = { id: data.song_id, bpm: data.bpm, bpmPrecise: data.bpm_precise, beatOffset: data.beat_offset };
   showResults(data);
   loadHistory();
 }
@@ -518,7 +598,14 @@ async function uploadAndAnalyze(file) {
 
 **`showResults(data)`** puts the values into the page with `$("bpm").textContent = data.bpm`. A **ternary**, `p.is_loop ? "A" : "B"`, means "if is_loop then A, else B".
 
-**`extractMidi(kind)`** disables both buttons (so you can't start two at once), sends the same file plus `song_id` and `bpm` to `/extract/bass` or `/extract/full`, then shows the message. `` `status-${data.status}` `` is a **template literal** (JavaScript's f-string), which gives the colored CSS class. If there's a `download_url`, `download()` "clicks" an invisible link to it. `finally` re-enables the buttons whatever happened.
+**`showBpm`, `changeTempo(factor)`, `formatBpm`** handle half/double time. Clicking *half* calls `changeTempo(0.5)`, which multiplies the tempo, redraws, and tells the server with `fetch(..., { method: "POST", body: JSON.stringify({ bpm }) })`. `JSON.stringify` turns a JavaScript object into JSON text, the opposite of `response.json()`. `.then(loadHistory)` means "when that's done, reload the history", the older way of writing what `await` does.
+
+**`extractMidi(kind)`** disables both buttons (so you can't start two at once), sends the same file plus `song_id`, `bpm`, `bpm_precise` and `beat_offset` to `/extract/bass` or `/extract/full`, then shows the message. `` `status-${data.status}` `` is a **template literal** (JavaScript's f-string), which gives the colored CSS class. If there's a `download_url`, `download()` "clicks" an invisible link to it. `finally` re-enables the buttons whatever happened.
+
+**`convertVideo(file, analyzeAfter)`** sends the video to `/convert`. The answer is the MP3 itself, received as a **Blob** (a chunk of raw file data). Then:
+- `new File([blob], name)` wraps it so it behaves exactly like a file you picked, and that's why `uploadAndAnalyze(convertedMp3)` just works on it.
+- `URL.createObjectURL(blob)` makes a temporary in-browser address for the **Download MP3** link. `revokeObjectURL` frees the previous one, so memory doesn't pile up.
+- `window.scrollTo({ top: 0, behavior: "smooth" })` scrolls up to the results when the analysis starts.
 
 **`loadHistory`, `renderTopProgressions`, `renderHistory`** fetch `/history` and build the list element by element with `el(tag, className, text)`. `replaceChildren()` empties a container before redrawing it.
 

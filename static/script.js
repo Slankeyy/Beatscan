@@ -4,32 +4,43 @@
 // A tiny shortcut: $("bpm") instead of document.getElementById("bpm").
 const $ = (id) => document.getElementById(id);
 
-const dropzone = $("dropzone");
-const fileInput = $("file-input");
 const midiButtons = [$("bass-button"), $("full-button")];
+const VIDEO_EXTENSIONS = [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4a", ".aac"];
 
 // The song currently on screen. The MIDI buttons re-send this same file,
 // with its history id so the server knows which song the MIDI belongs to.
 let currentFile = null;
-let currentSong = null; // { id, bpm }
+let currentSong = null; // { id, bpm, bpmPrecise, beatOffset }
+let convertedMp3 = null; // the last MP3 made from a video
 
 // ------------------------------------------------------------ Upload ---
 
-fileInput.addEventListener("change", () => {
-  if (fileInput.files.length) uploadAndAnalyze(fileInput.files[0]);
-  fileInput.value = ""; // allows picking the same file again
-});
+// One function sets up both drop zones (analyzer + converter):
+// clicking opens the file picker, and you can drag a file onto it.
+function setupDropzone(zone, input, onFile) {
+  input.addEventListener("change", () => {
+    if (input.files.length) onFile(input.files[0]);
+    input.value = ""; // allows picking the same file again
+  });
+  zone.addEventListener("dragover", (e) => {
+    e.preventDefault(); // allow dropping
+    zone.classList.add("dragging");
+  });
+  zone.addEventListener("dragleave", () => zone.classList.remove("dragging"));
+  zone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    zone.classList.remove("dragging");
+    if (e.dataTransfer.files.length) onFile(e.dataTransfer.files[0]);
+  });
+}
 
-dropzone.addEventListener("dragover", (e) => {
-  e.preventDefault(); // allow dropping
-  dropzone.classList.add("dragging");
-});
-dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragging"));
-dropzone.addEventListener("drop", (e) => {
-  e.preventDefault();
-  dropzone.classList.remove("dragging");
-  if (e.dataTransfer.files.length) uploadAndAnalyze(e.dataTransfer.files[0]);
-});
+setupDropzone($("dropzone"), $("file-input"), (file) =>
+  // A video dropped on the analyzer: convert it first, then analyze.
+  isVideo(file) ? convertVideo(file, true) : uploadAndAnalyze(file)
+);
+setupDropzone($("convert-zone"), $("convert-input"), (file) =>
+  convertVideo(file, $("auto-analyze").checked)
+);
 
 async function uploadAndAnalyze(file) {
   $("results").hidden = true;
@@ -47,7 +58,12 @@ async function uploadAndAnalyze(file) {
       return;
     }
     currentFile = file;
-    currentSong = { id: data.song_id, bpm: data.bpm };
+    currentSong = {
+      id: data.song_id,
+      bpm: data.bpm,
+      bpmPrecise: data.bpm_precise,
+      beatOffset: data.beat_offset,
+    };
     showResults(data);
     setText("status", `Done: ${data.filename}`);
     loadHistory();
@@ -57,8 +73,7 @@ async function uploadAndAnalyze(file) {
 }
 
 function showResults(data) {
-  $("bpm").textContent = data.bpm;
-  $("bpm-alt").textContent = `half ${data.bpm_half} · double ${data.bpm_double}`;
+  showBpm();
   $("key").textContent = data.key;
   $("duration").textContent = formatTime(data.duration_seconds);
 
@@ -77,6 +92,37 @@ function showResults(data) {
 
   setText("midi-status", "");
   $("results").hidden = false;
+}
+
+// ------------------------------------------------- Half/double tempo ---
+
+// The same groove can be counted at 87 or 174 BPM — that's a musical
+// choice. Clicking "half"/"double" switches, and the bass MIDI follows.
+function showBpm() {
+  $("bpm").textContent = currentSong.bpm;
+  $("bpm-half").textContent = `half ${formatBpm(currentSong.bpmPrecise / 2)}`;
+  $("bpm-double").textContent = `double ${formatBpm(currentSong.bpmPrecise * 2)}`;
+}
+
+function changeTempo(factor) {
+  if (!currentSong) return;
+  currentSong.bpmPrecise *= factor;
+  currentSong.bpm = formatBpm(currentSong.bpmPrecise);
+  showBpm();
+  // Remember the choice in history (no need to wait for the answer).
+  fetch(`/history/${currentSong.id}/bpm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ bpm: currentSong.bpm }),
+  }).then(loadHistory);
+}
+
+$("bpm-half").addEventListener("click", () => changeTempo(0.5));
+$("bpm-double").addEventListener("click", () => changeTempo(2));
+
+// 128.02 -> 128, 97.25 -> 97.3 (same rule as format_bpm in analyzer.py)
+function formatBpm(bpm) {
+  return Math.abs(bpm - Math.round(bpm)) < 0.05 ? Math.round(bpm) : Number(bpm.toFixed(1));
 }
 
 // -------------------------------------------------------------- MIDI ---
@@ -100,6 +146,8 @@ async function extractMidi(kind) {
   formData.append("audio", currentFile);
   formData.append("song_id", currentSong.id);
   formData.append("bpm", currentSong.bpm);
+  formData.append("bpm_precise", currentSong.bpmPrecise);
+  formData.append("beat_offset", currentSong.beatOffset);
 
   try {
     const response = await fetch(`/extract/${kind}`, { method: "POST", body: formData });
@@ -123,6 +171,55 @@ function download(url) {
   link.href = url;
   link.download = "";
   link.click();
+}
+
+// ---------------------------------------------------- Video -> MP3 ---
+
+async function convertVideo(file, analyzeAfter) {
+  $("convert-result").hidden = true;
+  setText("convert-status", `Converting "${file.name}" to MP3…`);
+
+  const formData = new FormData();
+  formData.append("audio", file);
+
+  try {
+    const response = await fetch("/convert", { method: "POST", body: formData });
+    if (!response.ok) {
+      const data = await response.json();
+      throw new Error(data.error || "Something went wrong.");
+    }
+
+    // The answer is the MP3 itself. Wrap it in a File object so it can be
+    // analyzed exactly like a file you picked yourself.
+    const blob = await response.blob();
+    const name = file.name.replace(/\.[^.]+$/, "") + ".mp3";
+    convertedMp3 = new File([blob], name, { type: "audio/mpeg" });
+
+    const link = $("mp3-link");
+    if (link.href) URL.revokeObjectURL(link.href); // free the previous one
+    link.href = URL.createObjectURL(blob); // a temporary address for the MP3
+    link.download = name;
+    $("convert-result").hidden = false;
+    setText("convert-status", `Done: ${name} (${(blob.size / 1024 / 1024).toFixed(1)} MB)`);
+
+    if (analyzeAfter) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      uploadAndAnalyze(convertedMp3);
+    }
+  } catch (err) {
+    setText("convert-status", err.message, "error");
+  }
+}
+
+$("analyze-mp3").addEventListener("click", () => {
+  if (!convertedMp3) return;
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  uploadAndAnalyze(convertedMp3);
+});
+
+function isVideo(file) {
+  const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+  return VIDEO_EXTENSIONS.includes(ext);
 }
 
 // ----------------------------------------------------------- History ---

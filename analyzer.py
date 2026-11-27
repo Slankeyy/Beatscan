@@ -55,7 +55,12 @@ def _grid_fit(onset, times, bpms):
 
 
 def detect_bpm(y, sr):
-    """Estimate tempo (beats per minute) precisely."""
+    """
+    Estimate tempo precisely, and where the beats fall.
+    Returns (bpm, beat_offset): beat_offset = time in seconds of the first
+    beat of the grid (between 0 and one beat long). Every beat is then at
+    beat_offset + n * 60 / bpm.
+    """
     # 1. Onset strength: for each tiny step (~6 ms), how much did the sound
     #    suddenly get louder? Peaks = drum hits, note attacks.
     hop = 128
@@ -83,7 +88,16 @@ def detect_bpm(y, sr):
         shift = 0.5 * (a - c) / (a - 2 * b + c)
     else:
         shift = 0.0
-    return float(fine[i] + shift * step)
+    bpm = float(fine[i] + shift * step)
+
+    # 6. Where are the beats? Add up the "arrows" once more at the winning
+    #    tempo. The direction the total arrow points to tells us where in the
+    #    beat the hits land (its "phase"), which we convert to seconds.
+    beats_per_sec = bpm / 60.0
+    total = np.exp(-2j * np.pi * beats_per_sec * times) @ centered
+    beat_length = 1.0 / beats_per_sec
+    beat_offset = (-np.angle(total) / (2 * np.pi * beats_per_sec)) % beat_length
+    return bpm, float(beat_offset)
 
 
 def format_bpm(bpm):
@@ -148,7 +162,7 @@ def analyze(path):
     # sr=22050 is plenty for analysis; mono=True mixes stereo to one channel.
     y, sr = librosa.load(path, sr=22050, mono=True)
 
-    bpm = detect_bpm(y, sr)
+    bpm, beat_offset = detect_bpm(y, sr)
 
     # Split the sound into "harmonic" (notes, chords) and "percussive"
     # (drums) parts. Key and chords are clearer without the drums.
@@ -178,6 +192,9 @@ def analyze(path):
         "bpm": format_bpm(bpm),
         "bpm_half": format_bpm(bpm / 2),
         "bpm_double": format_bpm(bpm * 2),
+        # Exact values for lining MIDI up with the beat grid (not shown).
+        "bpm_precise": round(bpm, 4),
+        "beat_offset": round(beat_offset, 4),
         "key": key_name(key_root, key_mode),
         "key_confidence": round(key_confidence, 2),
         "duration_seconds": round(librosa.get_duration(y=y, sr=sr), 1),

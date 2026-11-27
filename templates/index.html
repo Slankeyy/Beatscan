@@ -12,9 +12,9 @@
     <p class="subtitle">Drop a track, get its BPM, key, chords and MIDI.</p>
 
     <!-- The upload area. Clicking it opens the file picker. -->
-    <label id="dropzone" for="file-input">
-      <input id="file-input" type="file" accept=".mp3,.wav,.flac,.ogg" hidden>
-      <span>Click or drag an audio file here<br><small>MP3 · WAV · FLAC · OGG</small></span>
+    <label id="dropzone" class="dropzone" for="file-input">
+      <input id="file-input" type="file" accept=".mp3,.wav,.flac,.ogg,.mp4,.mov,.mkv,.webm,.avi,.m4a,.aac" hidden>
+      <span>Click or drag an audio file here<br><small>MP3 · WAV · FLAC · OGG — or a video (MP4…), converted automatically</small></span>
     </label>
 
     <p id="status"></p>
@@ -25,7 +25,11 @@
         <div class="card">
           <span class="label">BPM</span>
           <span id="bpm" class="value"></span>
-          <span id="bpm-alt" class="hint"></span>
+          <!-- Half/double time: click if the track feels twice as slow/fast. -->
+          <span class="hint">
+            <button id="bpm-half" class="link-button" type="button" title="Use half tempo"></button> ·
+            <button id="bpm-double" class="link-button" type="button" title="Use double tempo"></button>
+          </span>
         </div>
         <div class="card"><span class="label">Key</span><span id="key" class="value"></span></div>
         <div class="card"><span class="label">Length</span><span id="duration" class="value"></span></div>
@@ -39,10 +43,27 @@
 
       <!-- MIDI extraction is slower, so it runs only when you ask. -->
       <div class="midi-buttons">
-        <button id="bass-button" type="button" data-kind="bass">Extract bassline (.mid)</button>
+        <button id="bass-button" type="button" data-kind="bass">Extract bassline (18 bars, .mid)</button>
         <button id="full-button" type="button" data-kind="full">Extract full MIDI (.mid)</button>
       </div>
       <p id="midi-status"></p>
+    </section>
+
+    <section id="converter">
+      <h2>Video → MP3</h2>
+      <label id="convert-zone" class="dropzone compact" for="convert-input">
+        <input id="convert-input" type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4a,.aac" hidden>
+        <span>Click or drag a video here<br><small>MP4 · MOV · MKV · WEBM · AVI · M4A — saved as 320 kbps MP3</small></span>
+      </label>
+      <label class="checkbox">
+        <input id="auto-analyze" type="checkbox" checked>
+        Analyze the MP3 right after converting
+      </label>
+      <p id="convert-status"></p>
+      <div id="convert-result" hidden>
+        <a id="mp3-link" class="button-link">Download MP3</a>
+        <button id="analyze-mp3" type="button">Analyze this MP3</button>
+      </div>
     </section>
 
     <section id="history">

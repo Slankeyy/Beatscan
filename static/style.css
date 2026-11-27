@@ -35,7 +35,7 @@ h2 { margin: 48px 0 12px; font-size: 1.2rem; }
 
 /* ---------- Upload ---------- */
 
-#dropzone {
+.dropzone {
   display: block;
   padding: 48px 16px;
   border: 2px dashed var(--border);
@@ -45,10 +45,11 @@ h2 { margin: 48px 0 12px; font-size: 1.2rem; }
   cursor: pointer;
   transition: border-color 0.15s;
 }
-#dropzone:hover, #dropzone.dragging { border-color: var(--accent); }
-#dropzone small { color: var(--muted); }
+.dropzone.compact { padding: 24px 16px; }
+.dropzone:hover, .dropzone.dragging { border-color: var(--accent); }
+.dropzone small { color: var(--muted); }
 
-#status, #midi-status { min-height: 1.5em; color: var(--muted); }
+#status, #midi-status, #convert-status { min-height: 1.5em; color: var(--muted); }
 .error { color: var(--bad) !important; }
 
 /* ---------- Results ---------- */
@@ -103,6 +104,21 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .status-complex { color: var(--warn) !important; }
 .status-none { color: var(--bad) !important; }
 
+/* ---------- Converter ---------- */
+
+.checkbox { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); cursor: pointer; }
+#convert-result { display: flex; gap: 12px; flex-wrap: wrap; }
+#convert-result[hidden] { display: none; }
+.button-link {
+  padding: 14px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  color: var(--text);
+  text-decoration: none;
+  font-weight: 600;
+}
+.button-link:hover { background: var(--accent); }
+
 /* ---------- History ---------- */
 
 #top-progressions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -136,9 +152,11 @@ button:disabled { opacity: 0.6; cursor: wait; }
   padding: 0;
   color: var(--muted);
   font-weight: normal;
-  margin-left: auto;
+  font-size: inherit;
 }
-.link-button:hover { color: var(--bad); filter: none; }
+.link-button:hover { color: var(--text); text-decoration: underline; filter: none; }
+.history-actions .link-button { margin-left: auto; }
+.history-actions .link-button:hover { color: var(--bad); }
 .empty { color: var(--muted); }
 
 /* ---------- Phones ---------- */

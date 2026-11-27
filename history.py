@@ -103,6 +103,12 @@ def save_song(filename, result):
         return cursor.lastrowid
 
 
+def set_bpm(song_id, bpm):
+    """You picked half/double time on the page -> remember your choice."""
+    with _connect() as conn:
+        conn.execute("UPDATE songs SET bpm = ? WHERE id = ?", (bpm, song_id))
+
+
 def song_exists(song_id):
     with _connect() as conn:
         return conn.execute("SELECT 1 FROM songs WHERE id = ?", (song_id,)).fetchone() is not None

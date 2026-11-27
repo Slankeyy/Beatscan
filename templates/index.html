@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Beatscan</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main>
+    <h1>Beatscan</h1>
+    <p class="subtitle">Drop a track, get its BPM and key.</p>
+
+    <!-- The upload area. Clicking it opens the file picker. -->
+    <label id="dropzone" for="file-input">
+      <input id="file-input" type="file" accept=".mp3,.wav,.flac,.ogg" hidden>
+      <span id="dropzone-text">Click or drag an audio file here<br><small>MP3 · WAV · FLAC · OGG</small></span>
+    </label>
+
+    <p id="status"></p>
+
+    <!-- Results stay hidden until analysis finishes. -->
+    <section id="results" hidden>
+      <div class="card"><span class="label">BPM</span><span id="bpm" class="value"></span></div>
+      <div class="card"><span class="label">Key</span><span id="key" class="value"></span></div>
+      <div class="card"><span class="label">Length</span><span id="duration" class="value"></span></div>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Python's virtual environment (big, rebuilt by "uv sync" — never upload)
+.venv/
+
+# Python cache files
+__pycache__/
+*.pyc
+
+# Editor / OS junk
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Audio files you test with (don't publish your music by accident)
+*.mp3
+*.wav
+*.flac
+*.ogg

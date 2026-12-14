@@ -286,7 +286,7 @@ const song = await api("POST", "/analyze", pack(file));
 1. `claim_port` reserves port 5151. If it's taken, Beatscan is already open, so it only opens another window.
 2. `load_with_splash` shows "Starting…" while the libraries load in a **thread**, a second line of work running at the same time.
 3. `open_window` opens Edge or Chrome in app mode, without tabs or an address bar.
-4. `.wait()` pauses until you close the window, then the server stops.
+4. `wait_until_closed` waits until you close the window, then the server stops. It watches a lock file the browser keeps while it's open, because Edge sometimes restarts itself as a new process.
 
 There's no terminal, so messages go to `data/desktop.log`. `uv run desktop.py --install` creates the desktop icon.
 

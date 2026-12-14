@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import traceback
 import urllib.request
@@ -30,6 +31,7 @@ URL = f"http://{HOST}:{PORT}/"
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(PROJECT_DIR, "data")
+PROFILE_DIR = os.path.join(DATA_DIR, "window")  # our own browser profile
 ICON_PATH = os.path.join(PROJECT_DIR, "static", "beatscan.ico")
 
 BROWSERS = [
@@ -41,21 +43,42 @@ BROWSERS = [
 
 
 def open_window():
-    """Open Beatscan in its own window. Returns the browser process."""
+    """Open Beatscan in its own window."""
     for path in map(os.path.expandvars, BROWSERS):
         if os.path.exists(path):
-            return subprocess.Popen([
+            subprocess.Popen([
                 path,
                 f"--app={URL}",
                 # A separate browser profile. Without it the window would join
                 # your normal browser and we couldn't tell when it's closed.
-                f"--user-data-dir={os.path.join(DATA_DIR, 'window')}",
+                f"--user-data-dir={PROFILE_DIR}",
                 "--window-size=820,940",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-background-mode",
             ])  # fmt: skip
+            return
     raise RuntimeError("Beatscan needs Microsoft Edge or Google Chrome to show its window.")
+
+
+def wait_until_closed():
+    """
+    Wait until the Beatscan window is closed.
+
+    The browser keeps a file called "lockfile" in its profile folder while it's
+    open. We watch that instead of the process we started, because Edge
+    sometimes restarts itself right away as a new process.
+    """
+    lockfile = os.path.join(PROFILE_DIR, "lockfile")
+    deadline = time.monotonic() + 30  # it may take a moment to appear
+    while not os.path.exists(lockfile) and time.monotonic() < deadline:
+        time.sleep(0.2)
+
+    last_seen = time.monotonic()
+    while time.monotonic() - last_seen < 3:  # gone for 3 seconds = really closed
+        if os.path.exists(lockfile):
+            last_seen = time.monotonic()
+        time.sleep(0.2)
 
 
 def claim_port():
@@ -138,7 +161,8 @@ def run():
     if server is None:
         return
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    open_window().wait()  # waits here until you close the window
+    open_window()
+    wait_until_closed()
     server.shutdown()
 
 

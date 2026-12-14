@@ -18,6 +18,7 @@ import imageio_ffmpeg
 # Files we can pull audio out of. (.m4a/.aac are audio-only, but librosa
 # can't read them directly — converting them to MP3 makes them usable.)
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4a", ".aac"}
+AUDIO_ONLY = {".m4a", ".aac"}  # no picture, so there's no video worth keeping
 
 
 class ConversionError(Exception):
@@ -35,7 +36,11 @@ def convert_to_mp3(input_path, output_path, bitrate="320k"):
         "-b:a", bitrate,  # quality: 320k = highest standard MP3 quality
         output_path,
     ]  # fmt: skip
-    result = subprocess.run(command, capture_output=True, text=True)
+    # CREATE_NO_WINDOW: in the desktop app, ffmpeg would otherwise pop up a black console.
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # only exists on Windows
+    result = subprocess.run(
+        command, capture_output=True, encoding="utf-8", errors="replace", creationflags=no_window
+    )
 
     if result.returncode != 0:  # 0 means success; anything else is an error
         if "does not contain any stream" in result.stderr:

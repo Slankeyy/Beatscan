@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Beatscan</title>
+  <link rel="icon" href="{{ url_for('static', filename='beatscan.ico') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
@@ -68,10 +69,38 @@
 
     <section id="history">
       <h2>History</h2>
-      <div id="top-progressions"></div>
-      <ul id="history-list"></ul>
+      <div class="tabs" role="tablist">
+        <button id="tab-songs" class="tab" type="button" role="tab" data-tab="songs">Songs</button>
+        <button id="tab-videos" class="tab" type="button" role="tab" data-tab="videos">Videos</button>
+      </div>
+      <div id="songs-panel">
+        <div id="top-progressions"></div>
+        <ul id="songs-list" class="history-list"></ul>
+      </div>
+      <div id="videos-panel" hidden>
+        <ul id="videos-list" class="history-list"></ul>
+      </div>
+      <p id="storage" class="hint"></p>
     </section>
   </main>
+
+  <!-- The music player: stays at the bottom while you scroll. -->
+  <div id="player" hidden>
+    <span id="player-name"></span>
+    <audio id="player-audio" controls></audio>
+    <button id="player-close" class="link-button" type="button" title="Close player" aria-label="Close player">✕</button>
+  </div>
+
+  <!-- <dialog> is a built-in pop-up window; Esc closes it. -->
+  <dialog id="video-dialog">
+    <div class="dialog-top">
+      <span id="video-name" class="history-name"></span>
+      <button id="video-close" class="link-button" type="button" aria-label="Close video">✕</button>
+    </div>
+    <video id="video-player" controls></video>
+    <p id="video-status"></p>
+    <button id="video-open" class="link-button" type="button">Open in my video player</button>
+  </dialog>
 
   <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>

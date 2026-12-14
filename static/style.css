@@ -131,7 +131,11 @@ button:disabled { opacity: 0.6; cursor: wait; }
 }
 .chip strong { color: var(--text); }
 
-#history-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+.tab { padding: 8px 16px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
+.tab[aria-selected="true"] { border-color: var(--accent); color: var(--text); }
+
+.history-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .history-item {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -146,7 +150,18 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .history-date { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 .history-meta { color: var(--muted); font-size: 0.9rem; }
 .history-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; font-size: 0.9rem; }
-.history-actions a { color: var(--accent); }
+.history-actions a, .history-actions .action { color: var(--accent); }
+.rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
 .link-button {
   background: none;
   padding: 0;
@@ -155,9 +170,42 @@ button:disabled { opacity: 0.6; cursor: wait; }
   font-size: inherit;
 }
 .link-button:hover { color: var(--text); text-decoration: underline; filter: none; }
-.history-actions .link-button { margin-left: auto; }
-.history-actions .link-button:hover { color: var(--bad); }
+.history-actions .rename { margin-left: auto; }
+.history-actions .delete:hover { color: var(--bad); }
 .empty { color: var(--muted); }
+
+/* ---------- Player and video ---------- */
+
+#player {
+  position: fixed;
+  inset: auto 0 0 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+#player[hidden] { display: none; }
+#player-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#player-audio { flex: 2; min-width: 0; height: 40px; color-scheme: dark; }
+/* Room at the bottom of the page, so the player never covers the last song. */
+body.player-open main { padding-bottom: 120px; }
+
+#video-dialog {
+  width: min(900px, 94vw);
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+}
+#video-dialog::backdrop { background: rgb(0 0 0 / 0.7); }
+#video-player { display: block; width: 100%; max-height: 70vh; background: black; border-radius: 8px; }
+#video-status { color: var(--muted); }
+#video-status:empty { display: none; }
+#video-open { margin-top: 12px; }
+.dialog-top { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 
 /* ---------- Phones ---------- */
 

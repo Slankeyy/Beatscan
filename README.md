@@ -8,9 +8,9 @@ A small web app for producers. Drop in a track and get:
 - **Bassline MIDI**: 18 bars, every note on a 1/16 grid, ready to drag into your DAW
 - **Full MIDI**: every note an AI model hears
 - **Video → MP3**: convert an MP4 (MOV, MKV, …) to a 320 kbps MP3 and analyze it straight away
-- **History**: every song, progression and MIDI you've made, plus your most-used progressions
+- **History**: every song and converted video, saved so you can play, watch, reopen and rename them, plus your most-used progressions
 
-Everything runs on your own computer. Your audio is never uploaded anywhere or stored.
+Everything runs on your own computer. Nothing is uploaded anywhere. Copies of your songs and videos are kept in the `data/` folder.
 
 > New to the code? Read **[docs/CODE_GUIDE.md](docs/CODE_GUIDE.md)**, a walk through every file from start to finish.
 
@@ -18,7 +18,17 @@ Built with Python, [Flask](https://flask.palletsprojects.com/) (web server), [li
 
 ---
 
-## Running it (every time you open VS Code)
+## Desktop app (no VS Code needed)
+
+Double-click the **Beatscan** icon on the desktop. It opens in its own window after about 10 seconds. Closing the window stops everything.
+
+- The icon runs the code in this folder, so your changes show up the next time you open it. Don't move or delete the folder. If you do move it, recreate the icon with `uv run desktop.py --install`.
+- It shares its history with the VS Code version below.
+- The window uses Microsoft Edge or Chrome in "app mode". If something goes wrong, look in `data/desktop.log`.
+
+---
+
+## Running it from VS Code (for working on the code)
 
 1. Open the folder in VS Code: **File → Open Folder… → `C:\Users\37062\ProjectsPython\beatscan`**
 2. Open a terminal: **Terminal → New Terminal** (or <kbd>Ctrl</kbd>+<kbd>`</kbd>)
@@ -52,10 +62,19 @@ After analyzing:
 - **Extract full MIDI:** every note the model hears, unquantized, for the whole song.
 
 ### Video → MP3
-Drop a video on the **Video → MP3** box. You get a **Download MP3** button and, if *Analyze the MP3 right after converting* is ticked, the analysis starts by itself. Otherwise, click **Analyze this MP3** whenever you like.
+Drop a video on the **Video → MP3** box. You get a **Download MP3** button and, if *Analyze the MP3 right after converting* is ticked, the analysis starts by itself. The video and its MP3 are both saved under **History → Videos**. Dropping the same video again reuses the saved one.
 
 ### History
-At the bottom: every analyzed song with BPM, key and progression, links to re-download its MIDIs, and a Delete button. Above the list are your most common progressions. Re-analyzing the same file updates its entry instead of adding a duplicate.
+Two tabs at the bottom of the page:
+
+- **Songs**: every analyzed song. **▶ Play** plays it, **Open** shows its results again (so you can extract MIDI later without finding the file), and the MIDI links download what you've already made.
+- **Videos**: every converted video. **▶ Watch video**, **▶ Play MP3**, **Download MP3**, or **Analyze** it. If the window can't show a format (AVI, some MKV/MOV), use **Open in my video player**.
+
+**Rename** changes the name here and on downloads; your original file isn't touched. Press <kbd>Enter</kbd> to save, <kbd>Esc</kbd> to cancel. **Delete** removes the saved copy too, never your original file.
+
+Analyzing the same file again updates its entry instead of adding a duplicate. Songs analyzed before copies were saved can't be played until you analyze them again.
+
+**Disk space:** videos are big. The line under the list shows how much your saved files use and how much space is left. Deleting a video frees its space.
 
 ---
 
@@ -106,35 +125,25 @@ The weak spot is fast repeated notes on the very lowest pitches. Real songs will
 ```
 beatscan/
 ├── app.py              ← the web server (Flask): receives requests, sends answers
+├── desktop.py          ← the desktop app: starts the server and opens a window
 ├── analyzer.py         ← BPM (+ beat positions), key, puts the analysis together
 ├── chords.py           ← chords per beat, the repeating loop, scale degrees
 ├── midi_extractor.py   ← runs the AI model: full MIDI, or clean 18-bar bassline
 ├── converter.py        ← video → MP3 with ffmpeg
-├── history.py          ← the database (SQLite) that remembers songs and MIDIs
+├── history.py          ← the database (SQLite) and the saved songs, videos and MIDIs
 ├── templates/
 │   └── index.html      ← what's on the page
 ├── static/
 │   ├── style.css       ← how it looks
 │   └── script.js       ← what happens when you click (runs in the browser)
 ├── docs/CODE_GUIDE.md  ← explanation of every file
-├── data/               ← your history (auto-created, not on GitHub)
+├── data/               ← your history and saved files (auto-created, not on GitHub)
 ├── pyproject.toml      ← project info + list of libraries
 ├── uv.lock             ← exact library versions (auto-generated, don't edit)
 └── .gitignore          ← files git should NOT upload (.venv, data/, audio)
 ```
 
-**The web addresses the server answers** (see the top of `app.py`):
-
-| Method | Address | What it does |
-|---|---|---|
-| GET | `/` | the page |
-| POST | `/analyze` | audio → BPM, key, chords (JSON), saved to history |
-| POST | `/extract/bass`, `/extract/full` | audio → MIDI, saved to history |
-| POST | `/convert` | video → MP3 file |
-| GET | `/midi/<song>/<kind>` | download a saved MIDI |
-| GET | `/history` | all songs + top progressions |
-| POST | `/history/<song>/bpm` | save a half/double-time choice |
-| DELETE | `/history/<song>` | remove a song and its MIDIs |
+The web addresses the server answers are listed at the top of [app.py](app.py).
 
 **Test single parts without the website:**
 ```
@@ -187,6 +196,8 @@ git push
 - [x] 18-bar quantized bassline, cleaned using the loop's repetitions
 - [x] History of songs, progressions and MIDIs (SQLite)
 - [x] Video → MP3 conversion with instant analysis
+- [x] Desktop app with its own window
+- [x] Saved songs and videos: play, watch, reopen, rename
 - [ ] Analyze several files at once
 - [ ] 7th / sus chords
 - [ ] Automated tests (`pytest`) for the analysis
